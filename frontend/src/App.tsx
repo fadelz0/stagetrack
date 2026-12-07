@@ -4,6 +4,7 @@ import { ApplicationForm } from './components/ApplicationForm'
 import { Board } from './components/Board'
 import { DetailPanel } from './components/DetailPanel'
 import { StatsBar } from './components/StatsBar'
+import { SyncDialog } from './components/SyncDialog'
 import type { Application, ApplicationInput, Stats, Status } from './types'
 
 export default function App() {
@@ -14,6 +15,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Application | 'new' | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [syncOpen, setSyncOpen] = useState(false)
+  const [syncInfo, setSyncInfo] = useState(() => api.sync?.state() ?? null)
 
   const refresh = useCallback(async (q = search) => {
     try {
@@ -32,6 +35,26 @@ export default function App() {
     const t = setTimeout(() => void refresh(search), 200)
     return () => clearTimeout(t)
   }, [search, refresh])
+
+  // Personal mode: refresh from the private repo once per page load.
+  useEffect(() => {
+    if (!api.sync?.state().config) return
+    api.sync
+      .pull()
+      .then(() => { setSyncInfo(api.sync!.state()); return refresh() })
+      .catch((e: Error) => setError(`Sync failed: ${e.message}`))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  async function pullNow() {
+    try {
+      await api.sync?.pull()
+      setSyncInfo(api.sync?.state() ?? null)
+      await refresh()
+    } catch (e) {
+      setError(`Sync failed: ${(e as Error).message}`)
+    }
+  }
 
   const selected = useMemo(() => apps.find((a) => a.id === selectedId) ?? null, [apps, selectedId])
 
@@ -68,7 +91,12 @@ export default function App() {
             <h1>StageTrack</h1>
             <p className="tagline">Internship &amp; job application tracker</p>
           </div>
-          {api.mode === 'demo' && <span className="badge-demo" title="Data is stored in your browser">Demo mode</span>}
+          {api.mode === 'demo' && !syncInfo?.config && <span className="badge-demo" title="Data is stored in your browser">Demo mode</span>}
+          {syncInfo?.config && (
+            <span className="badge-sync" title={`Synced from ${syncInfo.config.repo}`}>
+              ● My data{syncInfo.lastSync ? ` · ${new Date(syncInfo.lastSync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+            </span>
+          )}
         </div>
         <div className="actions">
           <input
@@ -79,7 +107,15 @@ export default function App() {
             onChange={(e) => setSearch(e.target.value)}
             aria-label="Search applications"
           />
-          {api.reset && (
+          {api.sync && syncInfo?.config && (
+            <button className="btn ghost" onClick={() => void pullNow()} title="Reload from GitHub">⟳ Sync</button>
+          )}
+          {api.sync && (
+            <button className="btn ghost" onClick={() => setSyncOpen(true)}>
+              {syncInfo?.config ? 'Data source' : 'Use my data'}
+            </button>
+          )}
+          {api.reset && !syncInfo?.config && (
             <button className="btn ghost" onClick={() => { api.reset?.(); void refresh() }}>
               Reset demo
             </button>
@@ -113,6 +149,14 @@ export default function App() {
           onCancel={() => setEditing(null)}
           onSubmit={(input) => save(input, editing === 'new' ? undefined : editing)}
           formatError={(e) => (e instanceof ApiError ? e.details : { _: [String(e)] })}
+        />
+      )}
+
+      {syncOpen && api.sync && (
+        <SyncDialog
+          sync={api.sync}
+          onClose={() => setSyncOpen(false)}
+          onSynced={() => { setSyncOpen(false); setSyncInfo(api.sync!.state()); setError(null); void refresh() }}
         />
       )}
 

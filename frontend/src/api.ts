@@ -10,6 +10,26 @@ export interface Api {
   remove(id: number): Promise<void>
   stats(): Promise<Stats>
   reset?(): void
+  /** Demo mode only: personal data pulled from a (private) GitHub repository. */
+  sync?: SyncApi
+}
+
+export interface SyncConfig {
+  repo: string // owner/name
+  path: string // file inside the repo
+  token: string // fine-grained token, Contents: read-only
+}
+
+export interface SyncState {
+  config: SyncConfig | null
+  lastSync: string | null
+}
+
+export interface SyncApi {
+  state(): SyncState
+  connect(config: SyncConfig): Promise<number>
+  pull(): Promise<number>
+  disconnect(): void
 }
 
 export class ApiError extends Error {
@@ -53,6 +73,7 @@ function httpApi(base: string): Api {
 
 // ------------------------------------------------------------------ demo (runs fully in the browser)
 const KEY = 'stagetrack-demo-v1'
+const SYNC_KEY = 'stagetrack-sync-v1'
 
 function seed(): Application[] {
   const now = new Date()
@@ -120,6 +141,66 @@ function demoApi(): Api {
   }
   const delay = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), 120))
 
+  // ---- optional sync from a private GitHub repo (read-only)
+  let syncState: SyncState = { config: null, lastSync: null }
+  try {
+    const raw = localStorage.getItem(SYNC_KEY)
+    if (raw) syncState = JSON.parse(raw) as SyncState
+  } catch {
+    /* ignore */
+  }
+  const saveSync = () => {
+    try {
+      localStorage.setItem(SYNC_KEY, JSON.stringify(syncState))
+    } catch {
+      /* ignore */
+    }
+  }
+  async function fetchRemote(cfg: SyncConfig): Promise<Application[]> {
+    const url = `https://api.github.com/repos/${cfg.repo.trim()}/contents/${cfg.path.trim().replace(/^\/+/, '')}`
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/vnd.github.raw+json',
+        Authorization: `Bearer ${cfg.token.trim()}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      cache: 'no-store',
+    })
+    if (res.status === 401) throw new ApiError(401, 'GitHub refused the token (expired or wrong).')
+    if (res.status === 404) throw new ApiError(404, 'Repository or file not found — check the name and that the token can read it.')
+    if (!res.ok) throw new ApiError(res.status, `GitHub error ${res.status}`)
+    const body = (await res.json()) as Application[] | { applications: Application[] }
+    const list = Array.isArray(body) ? body : body.applications
+    if (!Array.isArray(list)) throw new ApiError(422, 'The file does not contain an applications list.')
+    return list.map((a) => ({ ...a, history: a.history ?? [] }))
+  }
+  const sync: SyncApi = {
+    state: () => ({ ...syncState }),
+    async connect(config) {
+      const list = await fetchRemote(config)
+      syncState = { config, lastSync: new Date().toISOString() }
+      saveSync()
+      data = list
+      save()
+      return list.length
+    },
+    async pull() {
+      if (!syncState.config) throw new ApiError(400, 'Not connected')
+      const list = await fetchRemote(syncState.config)
+      syncState.lastSync = new Date().toISOString()
+      saveSync()
+      data = list
+      save()
+      return list.length
+    },
+    disconnect() {
+      syncState = { config: null, lastSync: null }
+      saveSync()
+      data = seed()
+      save()
+    },
+  }
+
   return {
     mode: 'demo',
     async list(search) {
@@ -179,9 +260,14 @@ function demoApi(): Api {
       return delay(computeStats(data, todayIso()))
     },
     reset() {
+      if (syncState.config) {
+        void sync.pull()
+        return
+      }
       data = seed()
       save()
     },
+    sync,
   }
 }
 

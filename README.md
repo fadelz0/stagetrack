@@ -28,6 +28,13 @@
 - **Search** across company, role and city
 - **Validation** on both sides: DataAnnotations on the API, returned as RFC 7807 problem details and shown under each form field
 - **Two ways to run it**: full stack in Docker with PostgreSQL, or a zero-backend demo mode (browser storage) deployed to GitHub Pages
+- **Personal data sync**: the hosted demo can load a JSON file from a private GitHub repository (read-only token kept in the browser)
+
+### Use it for real: sync from a private repository
+
+The hosted demo can also show **your own applications** without a backend. Keep an `applications.json` file in a **private** repository, click **Use my data**, and paste a fine-grained token limited to that repository (*Contents: read-only*). The board reloads from GitHub on every visit and with **⟳ Sync**. The token stays in your browser and is only sent to `api.github.com`.
+
+The file is either a list of applications or `{ "applications": [...] }`, using the same shape as the API's `ApplicationResponse`.
 
 ## Tech stack
 
